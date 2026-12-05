@@ -63,7 +63,7 @@
   /* time scale — week and day differ */
   --cs-row-h:       72px;
   --cs-hours:       9;
-  --cs-gutter:      88px;
+  --cs-gutter:      52px;
   --cs-chip-inset:  3px;
   --cs-chip-r:      var(--cs-r-14);
   --cs-chip-pad:    8px 10px;
@@ -94,6 +94,18 @@
   overflow: clip;
   min-height: calc(100vh - 2 * var(--cs-desk-pad));
 }
+.cs-shell--collapsed { grid-template-columns: minmax(0, 1fr); }
+.cs-sidebar[hidden] { display: none; }
+.cs-brand__row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.cs-brand__row .cs-sidebar-toggle { margin: 18px -10px 0 0; width: 28px; height: 28px; border: 0; background: none; }
+.cs-topbar__left { display: flex; align-items: center; min-width: 0; }
+.cs-sidebar-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; flex: none; margin-right: 8px;
+  border: 1px solid rgba(20, 17, 15, .1); border-radius: 10px;
+  background: var(--cs-surface); color: var(--cs-ink); cursor: pointer;
+}
+.cs-sidebar-toggle:hover { background: rgba(20, 17, 15, .05); }
 .cs-shell > * { min-width: 0; }   /* load-bearing: without it the board widens the page */
 
 /* ---------------------------------------------------------------- sidebar - */
@@ -295,7 +307,7 @@
 
 .cs-boardcard {
   background: var(--cs-surface); border-radius: var(--cs-r-card);
-  padding: 6px 14px 14px; width: 100%; min-width: 0; overflow: hidden;
+  padding: 6px 8px 14px 4px; width: 100%; min-width: 0; overflow: hidden;
 }
 .cs-board { --cs-cols: var(--cs-gutter) repeat(7, minmax(0, 1fr)); }
 .cs-board__head,
@@ -303,7 +315,7 @@
 .cs-board__head { align-items: center; }
 .cs-board__body {
   border-top: 1px solid var(--cs-hairline); padding-top: 6px;
-  max-height: calc(100vh - 300px);
+  max-height: none;
   overflow-x: hidden; overflow-y: auto;
 }
 
@@ -324,7 +336,7 @@
 /* time gutter */
 .cs-gutter { min-width: 0; }
 .cs-gutter__hour {
-  height: var(--cs-row-h); padding-right: 14px; text-align: right;
+  height: var(--cs-row-h); padding-right: 8px; text-align: right;
   font: 600 11px var(--cs-font); color: var(--cs-label);
 }
 
@@ -502,7 +514,7 @@
   --provider-count: 3;
   --cs-row-h: 80px;
   --cs-hours: 7;
-  --cs-gutter: 76px;
+  --cs-gutter: 56px;
   --cs-chip-inset: 4px;
   --cs-chip-r: var(--cs-r-16);
   --cs-chip-pad: 9px 12px;
@@ -520,7 +532,7 @@
 
 /* Calendar board adapter: preserves the scheduler's half-hour axis and pixel
    placement while using the canonical board, column, and chip components. */
-.cs-calendar-board { --cs-gutter: 88px; }
+.cs-calendar-board { --cs-gutter: 52px; }
 .cs-calendar-board .cs-board__body { grid-template-columns: var(--cs-gutter) minmax(0, 1fr); max-height: none; overflow: visible; padding-top: 0; }
 .cs-calendar-board__corner { padding: 10px 14px; font: 600 11px var(--cs-font); color: var(--cs-label); text-align: right; }
 .cs-calendar-daylabel { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 54px; padding: 8px; }
@@ -536,7 +548,7 @@
 .cs-calendar-day-track .cs-chip--timeoff { z-index: 2; background: var(--cs-grey); }
 .cs-calendar-day-track .cs-chip__badge { position: relative; z-index: 1; }
 @media (max-width: 820px) {
-  .cs-calendar-board { --cs-gutter: 72px; }
+  .cs-calendar-board { --cs-gutter: 52px; }
   .cs-calendar-daylabel { padding: 8px 4px; }
   .cs-calendar-daylabel strong { font-size: 12px; }
   .cs-calendar-daylabel span { font-size: 10px; }
@@ -1144,7 +1156,7 @@ textarea.cs-note.cs-note--input::placeholder { color: var(--cs-label); font-styl
 @media (max-width: 1180px) {
   .cs-select__label { display: none; }
   .cs-select { padding: 11px 16px; }
-  :root { --cs-gutter: 68px; }
+  :root { --cs-gutter: 52px; }
 }
 @media (max-width: 1024px) {
   :root { --cs-sidebar-w: 76px; }
@@ -4573,13 +4585,14 @@ textarea.cs-note.cs-note--input::placeholder { color: var(--cs-label); font-styl
 .cs-svc-selection { display: flex; flex-direction: column; gap: 4px; }
 .cs-svc-selection-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--cs-r-14); cursor: pointer; }
 .cs-svc-selection-opt--active { background: var(--cs-canvas); }
-.cs-svc-selection-opt:focus-within .cs-svc-radio { outline: 2px solid var(--cs-ink); outline-offset: 2px; }
+/* Only keyboard focus gets a ring, like the other radios; a mouse click must not leave one behind. */
+.cs-svc-selection-opt input:focus-visible + .cs-svc-radio { outline: 2px solid var(--cs-ink); outline-offset: 2px; }
 .cs-svc-selection-opt__text { display: flex; flex-direction: column; min-width: 0; }
 .cs-svc-selection-opt__title { font: 500 13px var(--cs-font); color: var(--cs-ink); }
 .cs-svc-selection-opt--active .cs-svc-selection-opt__title { font-weight: 600; }
-.cs-svc-radio { position: relative; flex: none; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--cs-label); border-radius: 50%; }
-.cs-svc-radio--on { border-color: var(--cs-ink); }
-.cs-svc-radio--on::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--cs-ink); }
+/* Same look as every other radio on the site (.cs-svc-choice__radio): a thick dark ring around white when chosen. */
+.cs-svc-radio { flex: none; box-sizing: border-box; width: 18px; height: 18px; margin-top: 0; border: 1.5px solid rgba(20, 17, 15, .35); border-radius: 50%; background: var(--cs-surface); }
+.cs-svc-radio--on { border: 5px solid var(--cs-ink); }
 
 .cs-svc-description-textarea { min-height: 72px; resize: vertical; }
 
@@ -7563,3 +7576,26 @@ select:disabled {
 .cs-photos__types { flex-wrap: wrap; }
 .cs-photos__chip--add { background: transparent; border: 1px dashed var(--cs-label, rgba(20, 17, 15, .4)); color: var(--cs-label, inherit); }
 .cs-photos__chip--input { width: 150px; background: var(--cs-surface, #fff); border: 1px solid var(--cs-ink); outline: none; cursor: text; font: 600 12px var(--cs-font); }
+
+/* Service form: click-to-rename title and inline "add a category" */
+.cs-svc-detail-head__name-btn { all: unset; cursor: text; border-radius: 6px; padding: 0 4px; margin: 0 -4px; }
+.cs-svc-detail-head__name-btn:hover { background: var(--cs-surface-2, rgba(20, 17, 15, .05)); }
+.cs-svc-detail-head__name-btn:focus-visible { outline: 2px solid var(--cs-ink); }
+.cs-svc-detail-head__name-edit { display: inline-grid; vertical-align: top; max-width: 100%; }
+.cs-svc-detail-head__name-sizer { grid-area: 1 / 1; visibility: hidden; white-space: pre; padding: 0 4px; margin: 0 -4px; overflow: hidden; }
+/* Same box as the title it replaces: no border or extra padding, so the buttons beside it stay put. */
+.cs-svc-detail-head__name-input { grid-area: 1 / 1; width: 0; min-width: 100%; font: inherit; letter-spacing: inherit; line-height: inherit; color: inherit; background: var(--cs-surface-2, rgba(20, 17, 15, .05)); border: 0; border-radius: 6px; padding: 0 4px; margin: 0 -4px; box-sizing: content-box; outline: none; box-shadow: 0 0 0 2px var(--cs-ink); }
+.cs-svc-addcat { display: flex; gap: 8px; align-items: center; }
+.cs-svc-addcat .cs-svc-details__input { flex: 1; min-width: 0; }
+
+/* Forms: where a form is required */
+.fm-where { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.fm-where p { margin: 0; font: 500 13px var(--cs-font); }
+.fm-where__list { margin: 0; padding-left: 18px; font: 500 13px var(--cs-font); }
+
+/* Services: where a required form comes from */
+.cs-svc-form-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cs-svc-form-row__check { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; flex: 1 1 auto; min-width: 0; }
+.cs-svc-source { flex: none; padding: 2px 10px; border-radius: 999px; font: 600 11px var(--cs-font); background: var(--cs-surface-2, rgba(20, 17, 15, .06)); color: var(--cs-ink); }
+.cs-svc-source--all { background: var(--cs-peach, #f6dccd); }
+.cs-svc-source--category { background: var(--cs-lilac, #e6e0f3); }

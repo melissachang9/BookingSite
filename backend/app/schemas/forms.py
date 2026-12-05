@@ -53,6 +53,8 @@ class FormSummaryResponse(CamelModel):
     service_ids: list[str] = Field(default_factory=list)
     # Service categories whose services all require this form.
     category_ids: list[str] = Field(default_factory=list)
+    # Services that opt out of this form even though "all services" or their category requires it.
+    excluded_service_ids: list[str] = Field(default_factory=list)
 
 
 class FormListResponse(CamelModel):
@@ -66,6 +68,8 @@ class CreateFormRequest(CamelModel):
     customer_prompt_timing: CustomerPromptTiming | None = None
     review_required: bool = False
     schema: FormSchemaPayload = Field(default_factory=FormSchemaPayload)
+    # A new form is not required anywhere until this is set, or services or categories are chosen.
+    applies_to_all_services: bool = False
     service_ids: list[str] = Field(default_factory=list)
     category_ids: list[str] = Field(default_factory=list)
 
@@ -78,8 +82,11 @@ class UpdateFormRequest(CamelModel):
     review_required: bool | None = None
     is_active: bool | None = None
     schema: FormSchemaPayload | None = None
+    # True requires the form for every service (any chosen services are ignored); False turns that off.
+    applies_to_all_services: bool | None = None
     service_ids: list[str] | None = None
     category_ids: list[str] | None = None
+    excluded_service_ids: list[str] | None = None
 
 
 class FormRequirementResponse(CamelModel):

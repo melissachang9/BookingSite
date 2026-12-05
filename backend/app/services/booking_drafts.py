@@ -26,6 +26,7 @@ from app.db.models import (
     Provider,
     ResourceAllocation,
     Service,
+    FormServiceExclusion,
     ServiceCategoryFormAttachment,
     ServiceFormAttachment,
     ServiceLocation,
@@ -333,8 +334,19 @@ async def _attach_form_requirements(session: AsyncSession, draft: BookingDraft) 
     # Forms for every service, then forms the service's category requires. Each form once.
     pending_forms: list[tuple[FormDefinition, FormVersion | None]] = [(form_def, None) for form_def in all_service_forms]
     pending_forms.extend((form_def, version) for form_def, version in category_forms)
+    # A service can opt out of forms that "all services" or its category would otherwise require.
+    opted_out = set(
+        (
+            await session.scalars(
+                select(FormServiceExclusion.form_id).where(
+                    FormServiceExclusion.tenant_id == draft.tenant_id,
+                    FormServiceExclusion.service_id == draft.service_id,
+                )
+            )
+        ).all()
+    )
     for form_def, latest_version in pending_forms:
-        if form_def.id in seen_form_ids:
+        if form_def.id in seen_form_ids or form_def.id in opted_out:
             continue
         seen_form_ids.add(form_def.id)
         if form_def.scope != "customer":
@@ -395,7 +407,7 @@ async def _load_booking_draft(
         # so a draft can't be confirmed twice or confirmed while being released.
         # A locking read must show the row as it is NOW, not as this session
         # last saw it (a hold may have been released or expired meanwhile).
-        query = query.with_for_update().execution_options(populate_existing=True)
+        query = query.with_for_update(of=BookingDraft).execution_options(populate_existing=True)
     draft = await session.scalar(
         query
         .options(
@@ -759,6 +771,11 @@ async def create_booking_draft(
     )
     if provider is None:
         raise api_exception(404, "not_found", "Provider was not found for this tenant.")
+
+    # An override can start from a day with no openings (so the calendar has no location to
+    # send). Fall back to the provider's own location so the booking is still location-scoped.
+    if payload.location_id is None and payload.override_availability and provider.location_links:
+        payload.location_id = sorted(link.location_id for link in provider.location_links)[0]
 
     add_ons = await resolve_add_ons(session, tenant.id, service.id, payload.add_on_ids)
     add_on_minutes = sum(add_on.duration_minutes for add_on in add_ons)

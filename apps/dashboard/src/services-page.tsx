@@ -568,6 +568,8 @@ export function ServicesPage({
                       if (draftServiceIdRef.current === selectedService.id) draftServiceIdRef.current = null;
                     }}
                     refreshProviders={refreshProviders}
+                    refreshCategories={refreshCategories}
+                    onOpenCategory={(categoryId) => setSelection({ kind: "category", categoryId })}
                     canManageSettings={canManageSettings}
                   />
                 );
@@ -668,6 +670,8 @@ type ServiceCardState = {
   featuredLabel: string; // '' for none
   imageUrl: string;
   formIds: string[]; // customer-facing forms this service requires
+  // Unsaved opt-out changes keyed by form id: true opts this service out of a form required for all services or its category.
+  formOptOuts: Record<string, boolean>;
   slug: string;
   scarcityHint: string;
   metaDescription: string;
@@ -768,6 +772,7 @@ function toCardState(service: ServiceSummary): ServiceCardState {
     featuredLabel: service.featuredLabel ?? "",
     imageUrl: service.imageUrl ?? "",
     formIds: [...service.formIds],
+    formOptOuts: {},
     slug: service.slug ?? "",
     scarcityHint: service.scarcityHint ?? "",
     metaDescription: service.metaDescription ?? "",
@@ -790,6 +795,8 @@ function ServiceDetail({
   onDuplicate,
   onCommitted,
   refreshProviders,
+  refreshCategories,
+  onOpenCategory,
   canManageSettings,
 }: {
   service: ServiceSummary;
@@ -807,6 +814,10 @@ function ServiceDetail({
   /** The operator saved on purpose (or deleted the service), so an unfinished new service is now a real one. */
   onCommitted: () => void;
   refreshProviders: () => Promise<void>;
+  /** Reloads the category list after one is added from the service form. */
+  refreshCategories: () => Promise<void>;
+  /** Jumps to a category's settings, where a required form from that category is changed. */
+  onOpenCategory: (categoryId: string) => void;
   canManageSettings: boolean;
 }) {
   const [form, setForm] = useState<ServiceCardState>(() => toCardState(service));
@@ -988,7 +999,19 @@ function ServiceDetail({
           : item.serviceIds.filter((id) => id !== service.id);
         await platformApi.updateForm(tenantSlug, item.id, { serviceIds });
       }
-      if (changedForms.length > 0) setFormsReloadKey((key) => key + 1);
+      // Opting out of (or back into) a form that "all services" or the category requires.
+      const optOutForms = forms.filter(
+        (item) =>
+          item.id in form.formOptOuts &&
+          form.formOptOuts[item.id] !== (item.excludedServiceIds ?? []).includes(service.id),
+      );
+      for (const item of optOutForms) {
+        const others = (item.excludedServiceIds ?? []).filter((id) => id !== service.id);
+        await platformApi.updateForm(tenantSlug, item.id, {
+          excludedServiceIds: form.formOptOuts[item.id] ? [...others, service.id] : others,
+        });
+      }
+      if (changedForms.length > 0 || optOutForms.length > 0) setFormsReloadKey((key) => key + 1);
       // A quiet save (switching tabs) refreshes the list without announcing itself.
       onSaved(quiet ? undefined : `"${name}" saved.`);
       return true;
@@ -1194,7 +1217,12 @@ function ServiceDetail({
       <header className="cs-md-detail__header cs-svc-detail-head">
         <div className="cs-svc-detail-head__text">
           <p className="cs-svc-detail-head__eyebrow">{categoryName}</p>
-          <h4 className="cs-svc-detail-head__name">{form.name.trim() || service.name}</h4>
+          <EditableTitle
+            value={form.name}
+            fallback={service.name}
+            canEdit={canManage}
+            onCommit={(name) => setForm((c) => ({ ...c, name }))}
+          />
         </div>
         {canManage ? (
           <div className="cs-svc-detail-head__actions">
@@ -1252,7 +1280,7 @@ function ServiceDetail({
 
       {activeTab === "details" ? (
         <ServiceDetailsTab formId={detailsFormId} form={form} setForm={setForm} service={service}
-          categories={categories} locations={locations} canManage={canManage} saving={saving}
+          categories={categories} onCategoriesChanged={refreshCategories} onOpenCategory={onOpenCategory} locations={locations} canManage={canManage} saving={saving}
           tenantSlug={tenantSlug} forms={forms} formsError={formsError} canManageForms={canManageSettings}
           handleSave={handleSave} />
       ) : null}
@@ -1295,6 +1323,64 @@ function ServiceDetail({
 // Tab components
 // ===========================================================================
 
+const ADD_CATEGORY_VALUE = "__add_category__";
+
+/** The service name shown as a heading; click it to rename in place. Enter or leaving the box keeps the change. */
+function EditableTitle({
+  value,
+  fallback,
+  canEdit,
+  onCommit,
+}: {
+  value: string;
+  fallback: string;
+  canEdit: boolean;
+  onCommit: (name: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const shown = value.trim() || fallback;
+
+  if (!canEdit) return <h4 className="cs-svc-detail-head__name">{shown}</h4>;
+
+  const commit = () => {
+    setEditing(false);
+    // A service needs a name, so an empty box leaves the old one.
+    const next = draft.trim();
+    if (next && next !== value.trim()) onCommit(next);
+  };
+
+  return (
+    <h4 className="cs-svc-detail-head__name">
+      {editing ? (
+        // The hidden copy of the text gives the box exactly the size of the title, so nothing around it moves.
+        <span className="cs-svc-detail-head__name-edit">
+          <span className="cs-svc-detail-head__name-sizer" aria-hidden="true">{draft}</span>
+          <input
+            className="cs-svc-detail-head__name-input"
+            aria-label="Service name"
+            autoFocus
+            value={draft}
+            maxLength={255}
+            onChange={(e) => setDraft(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); commit(); }
+              if (e.key === "Escape") { e.preventDefault(); setEditing(false); }
+            }}
+          />
+        </span>
+      ) : (
+        <button type="button" className="cs-svc-detail-head__name-btn" title="Click to rename"
+          onClick={() => { setDraft(shown); setEditing(true); }}>
+          {shown}
+        </button>
+      )}
+    </h4>
+  );
+}
+
 // Clicking a number field selects what's in it, so typing replaces it straight away.
 const selectNumberOnFocus = {
   onFocus: (event: React.FocusEvent<HTMLInputElement>) => event.target.select(),
@@ -1308,7 +1394,7 @@ const FORM_TIMING_LABELS: Record<string, string> = {
 };
 
 function ServiceDetailsTab({
-  formId, form, setForm, service, categories, locations, canManage, saving,
+  formId, form, setForm, service, categories, onCategoriesChanged, onOpenCategory, locations, canManage, saving,
   tenantSlug, forms, formsError, canManageForms, handleSave,
 }: {
   formId: string;
@@ -1316,6 +1402,8 @@ function ServiceDetailsTab({
   setForm: React.Dispatch<React.SetStateAction<ServiceCardState>>;
   service: ServiceSummary;
   categories: ServiceCategorySummary[];
+  onCategoriesChanged: () => Promise<void>;
+  onOpenCategory: (categoryId: string) => void;
   locations: LocationSummary[];
   canManage: boolean;
   saving: boolean;
@@ -1326,12 +1414,35 @@ function ServiceDetailsTab({
   handleSave: (event: FormEvent<HTMLFormElement>) => Promise<void>;
 }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryError, setNewCategoryError] = useState<string | null>(null);
+  const [newCategorySaving, setNewCategorySaving] = useState(false);
   const [imageFileName, setImageFileName] = useState<string | null>(null);
   const [imageUploading, setImageUploading] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   // A stored URL can stop resolving; show the placeholder instead of alt text.
   const [imageBroken, setImageBroken] = useState(false);
   useEffect(() => { setImageFileName(null); setImageError(null); }, [service.id]);
+  useEffect(() => { setAddingCategory(false); setNewCategoryName(""); setNewCategoryError(null); }, [service.id]);
+
+  const createCategory = async () => {
+    const name = newCategoryName.trim();
+    if (!name) { setNewCategoryError("Enter a category name."); return; }
+    setNewCategorySaving(true);
+    setNewCategoryError(null);
+    try {
+      const created = await platformApi.createServiceCategory(tenantSlug, { name });
+      await onCategoriesChanged();
+      setForm((c) => ({ ...c, categoryId: created.id }));
+      setAddingCategory(false);
+      setNewCategoryName("");
+    } catch (error) {
+      setNewCategoryError(readErrorMessage(error, "Unable to create category."));
+    } finally {
+      setNewCategorySaving(false);
+    }
+  };
   useEffect(() => { setImageBroken(false); }, [form.imageUrl]);
 
   const durationMinutes = Number(form.durationMinutes || 0);
@@ -1389,16 +1500,46 @@ function ServiceDetailsTab({
                 onChange={(e) => setForm((c) => ({ ...c, name: e.target.value }))}
                 placeholder="Service name" required />
             </label>
-            <label className="cs-svc-details__field cs-svc-details__field--half">
-              <span className="cs-svc-details__label">Category</span>
-              <select className="cs-svc-details__input" value={form.categoryId}
-                onChange={(e) => setForm((c) => ({ ...c, categoryId: e.target.value }))}>
-                <option value="">Uncategorized</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>{cat.name}</option>
-                ))}
-              </select>
-            </label>
+            {addingCategory ? (
+              <div className="cs-svc-details__field cs-svc-details__field--half">
+                <span className="cs-svc-details__label">New category</span>
+                <span className="cs-svc-addcat">
+                  <input className="cs-svc-details__input" aria-label="New category name" autoFocus
+                    value={newCategoryName} maxLength={120} placeholder="Category name"
+                    disabled={newCategorySaving}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Enter adds the category; it must not submit the whole service form.
+                      if (e.key === "Enter") { e.preventDefault(); void createCategory(); }
+                      if (e.key === "Escape") { e.preventDefault(); setAddingCategory(false); setNewCategoryError(null); }
+                    }} />
+                  <button type="button" className="cs-svc-pill-btn cs-svc-pill-btn--primary"
+                    disabled={newCategorySaving} onClick={() => void createCategory()}>
+                    {newCategorySaving ? "Adding…" : "Add"}
+                  </button>
+                  <button type="button" className="cs-svc-pill-btn" disabled={newCategorySaving}
+                    onClick={() => { setAddingCategory(false); setNewCategoryError(null); }}>
+                    Cancel
+                  </button>
+                </span>
+                {newCategoryError ? <span role="alert" className="cs-svc-helper cs-svc-helper--error">{newCategoryError}</span> : null}
+              </div>
+            ) : (
+              <label className="cs-svc-details__field cs-svc-details__field--half">
+                <span className="cs-svc-details__label">Category</span>
+                <select className="cs-svc-details__input" value={form.categoryId}
+                  onChange={(e) => {
+                    if (e.target.value === ADD_CATEGORY_VALUE) { setAddingCategory(true); return; }
+                    setForm((c) => ({ ...c, categoryId: e.target.value }));
+                  }}>
+                  <option value="">Uncategorized</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                  ))}
+                  <option value={ADD_CATEGORY_VALUE}>+ Add a category…</option>
+                </select>
+              </label>
+            )}
 
             <label className="cs-svc-details__field">
               <span className="cs-svc-details__label">Price</span>
@@ -1574,34 +1715,55 @@ function ServiceDetailsTab({
               <div className="cs-svc-forms">
                 {forms.map((item) => {
                   const appliesToAll = item.appliesToAllServices;
-                  const categoryName = categories.find((c) => c.id === form.categoryId && (item.categoryIds ?? []).includes(c.id))?.name;
-                  const checked = appliesToAll || Boolean(categoryName) || form.formIds.includes(item.id);
+                  const fromCategory = categories.find((c) => c.id === form.categoryId && (item.categoryIds ?? []).includes(c.id));
+                  const categoryName = fromCategory?.name;
+                  const inherited = appliesToAll || Boolean(categoryName);
+                  const optedOut = inherited && (form.formOptOuts[item.id] ?? (item.excludedServiceIds ?? []).includes(service.id));
+                  const checked = inherited ? !optedOut : form.formIds.includes(item.id);
+                  // Say where each requirement comes from, so a form showing up here is never a mystery.
+                  const source = appliesToAll
+                    ? { kind: "all", label: "All services", hint: "Required for every service. Untick to opt this service out." }
+                    : categoryName
+                      ? { kind: "category", label: `Category: ${categoryName}`, hint: `Required for every service in ${categoryName}. Untick to opt this service out.` }
+                      : checked
+                        ? { kind: "service", label: "This service", hint: "Chosen for this service." }
+                        : null;
                   return (
-                    <label key={item.id} className={`cs-svc-form-row${checked ? "" : " is-off"}`}>
-                      <input
-                        type="checkbox"
-                        className="cs-check"
-                        checked={checked}
-                        disabled={appliesToAll || Boolean(categoryName) || !canManageForms}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          setForm((c) => ({
-                            ...c,
-                            formIds: next ? [...c.formIds, item.id] : c.formIds.filter((id) => id !== item.id),
-                          }));
-                        }}
-                      />
-                      <span className="cs-svc-form-row__name">{item.name}</span>
+                    <div key={item.id} className={`cs-svc-form-row${checked ? "" : " is-off"}`}>
+                      <label className="cs-svc-form-row__check">
+                        <input
+                          type="checkbox"
+                          className="cs-check"
+                          checked={checked}
+                          disabled={!canManageForms}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            setForm((c) =>
+                              inherited
+                                ? { ...c, formOptOuts: { ...c.formOptOuts, [item.id]: !next } }
+                                : { ...c, formIds: next ? [...c.formIds, item.id] : c.formIds.filter((id) => id !== item.id) },
+                            );
+                          }}
+                        />
+                        <span className="cs-svc-form-row__name">{item.name}</span>
+                      </label>
+                      {source ? <span className={`cs-svc-source cs-svc-source--${source.kind}`} title={source.hint}>{source.label}</span> : null}
                       <span className="cs-svc-form-row__meta">
-                        {appliesToAll
-                          ? "Required for every service"
-                          : categoryName
-                            ? `Required by ${categoryName}`
-                          : checked
-                            ? FORM_TIMING_LABELS[item.customerPromptTiming ?? "pre_booking"] ?? "Required"
-                            : "Not required"}
+                        {optedOut
+                          ? "Not required for this service"
+                          : source?.kind === "service"
+                          ? FORM_TIMING_LABELS[item.customerPromptTiming ?? "pre_booking"] ?? "Required"
+                          : source?.kind === "all"
+                            ? "Change on the Forms page"
+                            : source?.kind === "category" && fromCategory
+                              ? (
+                                <button type="button" className="cs-svc-text-btn" onClick={() => onOpenCategory(fromCategory.id)}>
+                                  Open category
+                                </button>
+                              )
+                              : "Not required"}
                       </span>
-                    </label>
+                    </div>
                   );
                 })}
               </div>

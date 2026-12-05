@@ -257,7 +257,7 @@ export function FormsPage({
                                 <span className="fm-item__name">{form.name}</span>
                                 <span className="fm-item__sub">
                                   {fieldCount} field{fieldCount !== 1 ? "s" : ""}
-                                  {form.scope === "internal" ? " · staff" : ""}
+                                  {form.scope === "internal" ? " · staff" : ` · ${summarizeWhere(form)}`}
                                   {!form.isActive ? " · Inactive" : ""}
                                 </span>
                               </span>
@@ -431,9 +431,24 @@ type DetailsValue = {
   scope: FormScope;
   timing: CustomerPromptTiming | "";
   reviewRequired: boolean;
+  /** Required for every service. Never implied: a form with nothing chosen is required nowhere. */
+  appliesToAll: boolean;
   serviceIds: string[];
   category: string;
 };
+
+type WhereMode = "none" | "all" | "specific";
+
+/** One line saying where a form is required, for the list; the detail view spells out the names. */
+function summarizeWhere(form: FormSummaryResponse): string {
+  if (form.appliesToAllServices) return "Every service";
+  const parts: string[] = [];
+  const services = form.serviceIds?.length ?? 0;
+  const categories = form.categoryIds?.length ?? 0;
+  if (services > 0) parts.push(`${services} service${services === 1 ? "" : "s"}`);
+  if (categories > 0) parts.push(`${categories} categor${categories === 1 ? "y" : "ies"}`);
+  return parts.length > 0 ? parts.join(" + ") : "Not required yet";
+}
 
 function DetailsQuestions({
   value,
@@ -443,6 +458,7 @@ function DetailsQuestions({
   categories,
   servicesLoaded,
   idPrefix,
+  requiredByCategoryIds = [],
 }: {
   value: DetailsValue;
   onChange: (patch: Partial<DetailsValue>) => void;
@@ -451,14 +467,19 @@ function DetailsQuestions({
   categories: ServiceCategorySummary[];
   servicesLoaded: boolean;
   idPrefix: string;
+  /** Categories that already require this form, so the choice below isn't the whole story. */
+  requiredByCategoryIds?: string[];
 }) {
-  const [specific, setSpecific] = useState(value.serviceIds.length > 0);
+  const [mode, setMode] = useState<WhereMode>(value.appliesToAll ? "all" : value.serviceIds.length > 0 ? "specific" : "none");
+  const specific = mode === "specific";
+  const requiredByCategories = categories.filter((cat) => requiredByCategoryIds.includes(cat.id));
   const [showAll, setShowAll] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
-    if (value.serviceIds.length > 0) setSpecific(true);
-  }, [value.serviceIds.length]);
+    if (value.appliesToAll) setMode("all");
+    else if (value.serviceIds.length > 0) setMode("specific");
+  }, [value.appliesToAll, value.serviceIds.length]);
 
   const categoryIndex = useMemo(() => new Map(categories.map((cat, index) => [cat.id, index])), [categories]);
   const selectedServices = services.filter((svc) => value.serviceIds.includes(svc.id));
@@ -531,16 +552,24 @@ function DetailsQuestions({
       <QuestionCard title="Which appointments is it for?">
         <OptionCard
           name={`${idPrefix}-services`}
-          checked={!specific}
-          onSelect={() => { setSpecific(false); onChange({ serviceIds: [] }); }}
+          checked={mode === "none"}
+          onSelect={() => { setMode("none"); onChange({ appliesToAll: false, serviceIds: [] }); }}
+          disabled={disabled}
+          title="Not required yet"
+          description="Clients aren't asked for this form until you choose where it applies"
+        />
+        <OptionCard
+          name={`${idPrefix}-services`}
+          checked={mode === "all"}
+          onSelect={() => { setMode("all"); onChange({ appliesToAll: true, serviceIds: [] }); }}
           disabled={disabled}
           title="For all appointments"
-          description="Regardless of which services were booked"
+          description="Required for every service, including any you add later"
         />
         <OptionCard
           name={`${idPrefix}-services`}
           checked={specific}
-          onSelect={() => setSpecific(true)}
+          onSelect={() => { setMode("specific"); onChange({ appliesToAll: false }); }}
           disabled={disabled}
           title="Only for appointments with specific services"
           description="Select the services this form needs to be filled out for"
@@ -621,6 +650,12 @@ function DetailsQuestions({
               ) : null}
             </div>
           )
+        ) : null}
+        {requiredByCategories.length > 0 ? (
+          <p className="fm-help">
+            Also required for every service in {requiredByCategories.map((cat) => cat.name).join(", ")}. Change that in the
+            category&apos;s settings on the Services page.
+          </p>
         ) : null}
       </QuestionCard>
 
@@ -814,6 +849,7 @@ function FormDetail({
           scope: details.scope,
           customerPromptTiming: details.timing || null,
           reviewRequired: details.reviewRequired,
+          appliesToAllServices: details.appliesToAll,
           serviceIds: details.serviceIds,
         };
       } else {
@@ -887,15 +923,21 @@ function FormDetail({
         ) : null}
 
         {activeTab === "details" ? (
-          <DetailsQuestions
-            value={details}
-            onChange={(patch) => setDetails((current) => ({ ...current, ...patch }))}
-            disabled={!canManage || tabSaving}
-            services={services}
-            categories={categories}
-            servicesLoaded={loaded}
-            idPrefix={`detail-${form.id}`}
-          />
+          <>
+            {form.scope === "customer" ? (
+              <RequiredWhereSummary form={form} services={services} categories={categories} loaded={loaded} />
+            ) : null}
+            <DetailsQuestions
+              value={details}
+              onChange={(patch) => setDetails((current) => ({ ...current, ...patch }))}
+              disabled={!canManage || tabSaving}
+              services={services}
+              categories={categories}
+              servicesLoaded={loaded}
+              idPrefix={`detail-${form.id}`}
+              requiredByCategoryIds={form.categoryIds ?? []}
+            />
+          </>
         ) : null}
 
         {activeTab === "fields" ? (
@@ -923,11 +965,50 @@ function FormDetail({
   );
 }
 
+/** The saved answer to "where is this required?", in names, so nobody has to guess why a form shows up. */
+function RequiredWhereSummary({
+  form,
+  services,
+  categories,
+  loaded,
+}: {
+  form: FormSummaryResponse;
+  services: ServiceSummary[];
+  categories: ServiceCategorySummary[];
+  loaded: boolean;
+}) {
+  const serviceNames = services.filter((svc) => (form.serviceIds ?? []).includes(svc.id)).map((svc) => svc.name);
+  const categoryNames = categories.filter((cat) => (form.categoryIds ?? []).includes(cat.id)).map((cat) => cat.name);
+  const nowhere = !form.appliesToAllServices && serviceNames.length === 0 && categoryNames.length === 0;
+  return (
+    <section className="fm-card fm-where" aria-label="Where this form is required">
+      <h3 className="fm-eyebrow">Where this form is required</h3>
+      {form.appliesToAllServices ? (
+        <p>
+          <strong>Every service.</strong> Clients are asked for it on every appointment, including services you add later.
+        </p>
+      ) : nowhere ? (
+        <p>
+          <strong>Nowhere yet.</strong> Clients aren&apos;t asked for this form until you choose where below.
+        </p>
+      ) : !loaded ? (
+        <p className="fm-help">Loading…</p>
+      ) : (
+        <ul className="fm-where__list">
+          {categoryNames.length > 0 ? <li>Every service in the {categoryNames.join(", ")} {categoryNames.length === 1 ? "category" : "categories"}</li> : null}
+          {serviceNames.length > 0 ? <li>{serviceNames.join(", ")}</li> : null}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function detailsFromForm(form: FormSummaryResponse): DetailsValue {
   return {
     scope: form.scope,
     timing: form.customerPromptTiming ?? "",
     reviewRequired: form.reviewRequired ?? false,
+    appliesToAll: form.appliesToAllServices ?? false,
     serviceIds: form.serviceIds ?? [],
     category: form.category ?? "",
   };
@@ -961,7 +1042,7 @@ function FormBuilderEditor({
   const [details, setDetails] = useState<DetailsValue>(() =>
     existingForm
       ? detailsFromForm(existingForm)
-      : { scope: "customer", timing: "", reviewRequired: false, serviceIds: [], category: "" },
+      : { scope: "customer", timing: "", reviewRequired: false, appliesToAll: false, serviceIds: [], category: "" },
   );
   const [fields, setFields] = useState<FormField[]>(existingForm?.schema?.fields ?? []);
   const { services, categories, loaded } = useServiceCatalog(tenantSlug);
@@ -991,6 +1072,7 @@ function FormBuilderEditor({
           customerPromptTiming: details.timing || null,
           reviewRequired: details.reviewRequired,
           schema,
+          appliesToAllServices: details.appliesToAll,
           serviceIds: details.serviceIds,
         };
         await platformApi.updateForm(tenantSlug, formId, body);
@@ -1005,6 +1087,7 @@ function FormBuilderEditor({
           customerPromptTiming: details.timing || undefined,
           reviewRequired: details.reviewRequired,
           schema,
+          appliesToAllServices: details.appliesToAll,
           serviceIds: details.serviceIds,
         };
         const created = await platformApi.createForm(tenantSlug, body);

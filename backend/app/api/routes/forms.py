@@ -62,7 +62,8 @@ async def update_form(
     session: AsyncSession = Depends(get_db_session),
 ) -> FormSummaryResponse:
     result = await update_tenant_form(session, tenant_slug, form_id, payload)
-    await record_audit(session, tenant_id=result.tenant_id, entity_type="form", entity_id=form_id, action="update", actor=actor)
+    await record_audit(session, tenant_id=result.tenant_id, entity_type="form", entity_id=form_id, action="update", actor=actor,
+        changes={"excludedServiceIds": result.excluded_service_ids} if payload.excluded_service_ids is not None else None)
     return result
 
 

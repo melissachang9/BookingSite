@@ -331,6 +331,26 @@ function AuthenticatedLayout({
   const location = useLocation();
   const pathKey = location.pathname === "/" ? "calendar" : location.pathname.replace(/^\//, "");
   const isCalendarRoute = pathKey === "calendar";
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("cs-sidebar-collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebar = () => {
+    setSidebarCollapsed((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem("cs-sidebar-collapsed", next ? "1" : "0");
+      } catch {
+        /* preference just won't persist */
+      }
+      return next;
+    });
+  };
+  // Only the calendar offers the toggle, so only the calendar honors the collapsed state.
+  const sidebarHidden = isCalendarRoute && sidebarCollapsed;
 
   const activePath = location.pathname === "/" ? "/calendar" : location.pathname;
   const groupedPathsByGroup = useMemo(() => {
@@ -468,13 +488,32 @@ function AuthenticatedLayout({
 
   return (
     <div className="cs-desk">
-      <div className="cs-shell">
-        <aside className="cs-sidebar">
+      <div className={`cs-shell${sidebarHidden ? " cs-shell--collapsed" : ""}`}>
+        <aside className="cs-sidebar" hidden={sidebarHidden}>
           <div className="cs-brand">
-            <div className="cs-brand__name">
-              Brow Beauty <em>Lab</em>
+            <div className="cs-brand__row">
+              <div>
+                <div className="cs-brand__name">
+                  Brow Beauty <em>Lab</em>
+                </div>
+                <div className="cs-brand__site">Operator desk</div>
+              </div>
+              {isCalendarRoute ? (
+              <button
+                type="button"
+                className="cs-sidebar-toggle"
+                onClick={toggleSidebar}
+                aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+                aria-pressed={sidebarCollapsed}
+                title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar (full-screen calendar)"}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="3" />
+                  <path d="M9 4v16" />
+                </svg>
+              </button>
+              ) : null}
             </div>
-            <div className="cs-brand__site">Operator desk</div>
           </div>
 
           {isCalendarRoute ? (
@@ -560,7 +599,24 @@ function AuthenticatedLayout({
 
         <main className="cs-main">
           <header className="cs-topbar">
+            <div className="cs-topbar__left">
+            {sidebarHidden ? (
+              <button
+                type="button"
+                className="cs-sidebar-toggle"
+                onClick={toggleSidebar}
+                aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+                aria-pressed={sidebarCollapsed}
+                title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar (full-screen calendar)"}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="3" />
+                  <path d="M9 4v16" />
+                </svg>
+              </button>
+            ) : null}
             <TopbarSearch tenantSlug={session.user.tenantSlug} />
+            </div>
             <div className="cs-topbar__right">
               <a
                 href={`${storefrontBaseUrl}/${session.user.tenantSlug}`}

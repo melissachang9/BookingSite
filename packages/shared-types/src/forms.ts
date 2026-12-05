@@ -122,6 +122,8 @@ export type FormSummaryResponse = AuditFields &
     serviceIds: UUID[];
     /** Service categories whose services all require this form. */
     categoryIds: UUID[];
+    /** Services that opt out of this form even though "all services" or their category requires it. */
+    excludedServiceIds: UUID[];
   };
 
 export type FormListResponse = {
@@ -135,6 +137,8 @@ export type CreateFormRequest = {
   customerPromptTiming?: CustomerPromptTiming | null;
   reviewRequired?: boolean;
   schema?: FormSchema;
+  /** True requires the form for every service. Leave it out and a new form is required nowhere yet. */
+  appliesToAllServices?: boolean;
   serviceIds?: UUID[];
   categoryIds?: UUID[];
 };
@@ -147,8 +151,12 @@ export type UpdateFormRequest = {
   reviewRequired?: boolean;
   isActive?: boolean;
   schema?: FormSchema;
+  /** True requires the form for every service (chosen services are ignored); false turns that off. */
+  appliesToAllServices?: boolean;
   serviceIds?: UUID[];
   categoryIds?: UUID[];
+  /** Replaces the services that opt out of this form. */
+  excludedServiceIds?: UUID[];
 };
 
 export type FormResponseSummary = AuditFields &

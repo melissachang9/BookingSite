@@ -109,6 +109,53 @@ describe("FormsPage", () => {
     expect(body.schema.fields[1]!.label).toBe("List all medications");
   });
 
+  it("a new form is required nowhere until a choice is made", async () => {
+    const created = { ...consentForm, id: "form-new", name: "Waiver", appliesToAllServices: false } as FormSummaryResponse;
+    const create = vi.spyOn(platformApi, "createForm").mockResolvedValue(created);
+    render(<FormsPage definition={definition} currentUser={userWith(["settings.view", "settings.manage"])} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Build form/ }));
+    expect(screen.getByRole("radio", { name: /Not required yet/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /For all appointments/ })).not.toBeChecked();
+
+    fireEvent.change(screen.getByLabelText(/Form name/), { target: { value: "Waiver" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create form" }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0]![1]).toMatchObject({ appliesToAllServices: false, serviceIds: [] });
+  });
+
+  it("makes 'every service' an explicit choice that is sent to the server", async () => {
+    const created = { ...consentForm, id: "form-new", name: "Waiver" } as FormSummaryResponse;
+    const create = vi.spyOn(platformApi, "createForm").mockResolvedValue(created);
+    render(<FormsPage definition={definition} currentUser={userWith(["settings.view", "settings.manage"])} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Build form/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /For all appointments/ }));
+    fireEvent.change(screen.getByLabelText(/Form name/), { target: { value: "Waiver" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create form" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0]![1]).toMatchObject({ appliesToAllServices: true });
+  });
+
+  it("summarizes where each form is required in the list and spells it out on the form", async () => {
+    const notYet = { ...consentForm, id: "form-nowhere", name: "Unused", appliesToAllServices: false, serviceIds: [], categoryIds: [] } as unknown as FormSummaryResponse;
+    vi.spyOn(platformApi, "listForms").mockResolvedValue({ items: [consentForm, notYet] });
+    vi.spyOn(platformApi, "listServices").mockResolvedValue({ services: [] } as never);
+    render(<FormsPage definition={definition} currentUser={userWith(["settings.view", "settings.manage"])} />);
+
+    const everyone = await screen.findByRole("button", { name: /Laser consent/ });
+    expect(within(everyone).getByText(/Every service/)).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /Unused/ })).getByText(/Not required yet/)).toBeInTheDocument();
+
+    fireEvent.click(everyone);
+    const summary = await screen.findByRole("region", { name: "Where this form is required" });
+    expect(within(summary).getByText(/Every service\./)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Unused/ }));
+    expect(await within(screen.getByRole("region", { name: "Where this form is required" })).findByText(/Nowhere yet\./)).toBeInTheDocument();
+  });
+
   it("opens the full-page builder with numbered steps and a disabled fields step", async () => {
     render(<FormsPage definition={definition} currentUser={userWith(["settings.view", "settings.manage"])} />);
 

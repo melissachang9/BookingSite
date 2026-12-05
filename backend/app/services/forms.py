@@ -10,6 +10,7 @@ from app.core.http import api_exception
 from app.db.models import (
     FormDefinition,
     FormResponse,
+    FormServiceExclusion,
     FormVersion,
     Service,
     ServiceCategory,
@@ -51,7 +52,7 @@ async def list_tenant_forms(
     forms = (
         await session.scalars(
             select(FormDefinition)
-            .options(selectinload(FormDefinition.service_attachments), selectinload(FormDefinition.category_attachments))
+            .options(selectinload(FormDefinition.service_attachments), selectinload(FormDefinition.category_attachments), selectinload(FormDefinition.service_exclusions))
             .where(FormDefinition.tenant_id == tenant.id)
             .order_by(FormDefinition.name.asc())
         )
@@ -62,7 +63,12 @@ async def list_tenant_forms(
         latest_version = await _get_latest_version(session, form.id)
         svc_ids = [att.service_id for att in form.service_attachments]
         category_ids = [att.category_id for att in form.category_attachments]
-        items.append(_form_to_summary(form, latest_version, svc_ids, category_ids))
+        items.append(
+            _form_to_summary(
+                form, latest_version, svc_ids, category_ids,
+                [exclusion.service_id for exclusion in form.service_exclusions],
+            )
+        )
 
     return FormListResponse(items=items)
 
@@ -97,17 +103,21 @@ async def create_tenant_form(
     # Attach to services
     category_ids = await _sync_category_attachments(session, tenant.id, form.id, payload.category_ids)
 
-    # An empty service list means "every service", unless the form is tied to categories instead.
-    service_ids: list[str] = []
-    if payload.service_ids is not None:
+    # Required nowhere unless the request says so: "every service" must be asked for, never implied.
+    if payload.applies_to_all_services:
+        await _sync_service_attachments(
+            session, tenant.id, form.id, version.id, [], form.customer_prompt_timing or "pre_booking", all_when_empty=True,
+        )
+        service_ids: list[str] = []
+    else:
         await _sync_service_attachments(
             session, tenant.id, form.id, version.id, payload.service_ids,
-            form.customer_prompt_timing or "pre_booking", all_when_empty=not category_ids,
+            form.customer_prompt_timing or "pre_booking", all_when_empty=False,
         )
         service_ids = payload.service_ids
 
     await session.commit()
-    return _form_to_summary(form, version, service_ids, category_ids)
+    return _form_to_summary(form, version, service_ids, category_ids, [])
 
 
 async def update_tenant_form(
@@ -170,15 +180,35 @@ async def update_tenant_form(
         ]
 
     service_ids: list[str] | None = None
-    if payload.service_ids is not None and latest_version is not None:
+    timing = form.customer_prompt_timing or "pre_booking"
+    if latest_version is not None and payload.applies_to_all_services is True:
+        await _sync_service_attachments(session, tenant.id, form.id, latest_version.id, [], timing, all_when_empty=True)
+        service_ids = []
+    elif latest_version is not None and (payload.applies_to_all_services is False or payload.service_ids is not None):
+        # Choosing services turns "every service" off; an empty list on its own leaves the flag as it was.
+        chosen = payload.service_ids if payload.service_ids is not None else []
+        keep_all = payload.applies_to_all_services is None and not chosen and form.applies_to_all_services
         await _sync_service_attachments(
-            session, tenant.id, form.id, latest_version.id, payload.service_ids,
-            form.customer_prompt_timing or "pre_booking", all_when_empty=not category_ids,
+            session, tenant.id, form.id, latest_version.id, chosen, timing, all_when_empty=keep_all,
         )
-        service_ids = payload.service_ids
+        service_ids = chosen
+
+    if payload.excluded_service_ids is not None:
+        excluded = await _sync_service_exclusions(session, tenant.id, form.id, payload.excluded_service_ids)
+    else:
+        excluded = list(
+            (
+                await session.scalars(
+                    select(FormServiceExclusion.service_id).where(
+                        FormServiceExclusion.tenant_id == tenant.id,
+                        FormServiceExclusion.form_id == form.id,
+                    )
+                )
+            ).all()
+        )
 
     await session.commit()
-    return _form_to_summary(form, latest_version, service_ids, category_ids)
+    return _form_to_summary(form, latest_version, service_ids, category_ids, excluded)
 
 
 async def _get_latest_version(
@@ -198,6 +228,7 @@ def _form_to_summary(
     version: FormVersion | None,
     service_ids: list[str] | None = None,
     category_ids: list[str] | None = None,
+    excluded_service_ids: list[str] | None = None,
 ) -> FormSummaryResponse:
     schema = None
     if version is not None and version.schema_json:
@@ -223,6 +254,7 @@ def _form_to_summary(
         schema=schema,
         service_ids=service_ids if service_ids is not None else [],
         category_ids=category_ids if category_ids is not None else [],
+        excluded_service_ids=excluded_service_ids if excluded_service_ids is not None else [],
     )
 
 
@@ -278,6 +310,44 @@ async def _sync_service_attachments(
             customer_prompt_timing=timing,
         )
         session.add(att)
+
+
+async def _sync_service_exclusions(
+    session: AsyncSession,
+    tenant_id: str,
+    form_id: str,
+    service_ids: list[str],
+) -> list[str]:
+    """Replace the services that opt out of a form. Every service must belong to the tenant."""
+    wanted = list(dict.fromkeys(service_ids))
+    if wanted:
+        found = set(
+            (
+                await session.scalars(
+                    select(Service.id).where(Service.tenant_id == tenant_id, Service.id.in_(wanted))
+                )
+            ).all()
+        )
+        if found != set(wanted):
+            raise api_exception(404, "not_found", "One or more services were not found for this tenant.")
+    existing = (
+        await session.scalars(
+            select(FormServiceExclusion).where(
+                FormServiceExclusion.tenant_id == tenant_id,
+                FormServiceExclusion.form_id == form_id,
+            )
+        )
+    ).all()
+    keep: set[str] = set()
+    for row in existing:
+        if row.service_id in wanted:
+            keep.add(row.service_id)
+        else:
+            await session.delete(row)
+    for service_id in wanted:
+        if service_id not in keep:
+            session.add(FormServiceExclusion(tenant_id=tenant_id, form_id=form_id, service_id=service_id))
+    return wanted
 
 
 async def _sync_category_attachments(

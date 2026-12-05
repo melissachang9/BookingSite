@@ -847,6 +847,10 @@ class FormDefinition(Base, IdMixin, TimestampMixin):
         back_populates="form",
         cascade="all, delete-orphan",
     )
+    service_exclusions: Mapped[list["FormServiceExclusion"]] = relationship(
+        back_populates="form",
+        cascade="all, delete-orphan",
+    )
 
 
 class FormVersion(Base, IdMixin, TimestampMixin):
@@ -891,6 +895,20 @@ class ServiceCategoryFormAttachment(Base, IdMixin, TimestampMixin):
 
     category: Mapped[ServiceCategory] = relationship(back_populates="form_attachments")
     form: Mapped[FormDefinition] = relationship(back_populates="category_attachments")
+
+
+class FormServiceExclusion(Base, IdMixin, TimestampMixin):
+    """A service that opts out of a form it would otherwise require (via "all services" or its category)."""
+
+    __tablename__ = "form_service_exclusions"
+    __table_args__ = (UniqueConstraint("form_id", "service_id", name="uq_form_service_exclusion"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    form_id: Mapped[str] = mapped_column(String(36), ForeignKey("forms.id"), index=True, nullable=False)
+    service_id: Mapped[str] = mapped_column(String(36), ForeignKey("services.id"), index=True, nullable=False)
+    excluded_by_user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+    form: Mapped[FormDefinition] = relationship(back_populates="service_exclusions")
 
 
 class FormResponse(Base, IdMixin, TimestampMixin):

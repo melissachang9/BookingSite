@@ -376,6 +376,9 @@ const nowTimeFormatter = new Intl.DateTimeFormat("en-US", {
 const SCHEDULE_MIN_VISIBLE_HOURS = 8;
 const SCHEDULE_HOUR_HEIGHT_PX = 72;         // week view; must match --cs-row-h default
 const SCHEDULE_DAY_HOUR_HEIGHT_PX = 80;     // day view; must match .cs-board--day --cs-row-h
+const SCHEDULE_BOARD_BOTTOM_RESERVE_PX = 84;  // footer + card padding below the board
+const SCHEDULE_BOARD_HEAD_PX = 84;            // day-label header + body top padding
+const SCHEDULE_MIN_FIT_ROW_PX = 52;
 const SCHEDULE_CHIP_GAP_PX = 4;             // STRUCTURE.md §1: 4px breath between stacked chips
 const SCHEDULE_QUARTER_HEIGHT_PX = SCHEDULE_HOUR_HEIGHT_PX / 4;
 const SCHEDULE_MIN_EVENT_HEIGHT_PX = 26;
@@ -3148,6 +3151,21 @@ function CalendarBoard({
   displayStartHour?: number;
   displayEndHour?: number;
 }) {
+  // Fit the board to the viewport: measure where the board starts, then size hour rows so
+  // the whole display range fills the remaining screen height (no inner scrolling).
+  const [boardEl, setBoardEl] = useState<HTMLDivElement | null>(null);
+  const [availableBoardPx, setAvailableBoardPx] = useState<number | null>(null);
+  useEffect(() => {
+    if (!boardEl) return;
+    const measure = () => {
+      const top = boardEl.getBoundingClientRect().top + window.scrollY;
+      // Reserve space for the card's bottom padding, the status footer, and the desk padding.
+      setAvailableBoardPx(Math.max(0, window.innerHeight - top - SCHEDULE_BOARD_BOTTOM_RESERVE_PX));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [boardEl]);
   if (state.kind === "loading") {
     return <div className="cs-empty">Loading booked appointments...</div>;
   }
@@ -3307,10 +3325,16 @@ function CalendarBoard({
   // STRUCTURE.md §1: week ROW_H=64, day ROW_H=72. --cs-row-h is set by CSS
   // (default 64, .cs-board--day override 72); JS must use the same value so
   // --top / --h stay pinned to the CSS grid.
-  const rowHpx = viewMode === "day" ? SCHEDULE_DAY_HOUR_HEIGHT_PX : SCHEDULE_HOUR_HEIGHT_PX;
+  const baseRowHpx = viewMode === "day" ? SCHEDULE_DAY_HOUR_HEIGHT_PX : SCHEDULE_HOUR_HEIGHT_PX;
+  const fitRowHpx =
+    availableBoardPx === null
+      ? baseRowHpx
+      : Math.max(SCHEDULE_MIN_FIT_ROW_PX, Math.floor((availableBoardPx - SCHEDULE_BOARD_HEAD_PX) / totalHours));
+  const rowHpx = fitRowHpx;
   // CSS defaults: week --cs-hours: 9, day --cs-hours: 7. Only override when the
   // tenant range differs. Same for --provider-count on day view.
   const boardStyle: CSSProperties = {} as CSSProperties;
+  (boardStyle as Record<string, string | number>)["--cs-row-h"] = `${rowHpx}px`;
   const defaultCsHours = viewMode === "day" ? 7 : 9;
   if (totalHours !== defaultCsHours) {
     (boardStyle as Record<string, string | number>)["--cs-hours"] = totalHours;
@@ -3336,7 +3360,7 @@ function CalendarBoard({
 
   return (
     <div className="cs-boardcard" aria-label="Scheduled appointments">
-      <div className={boardClass} style={boardStyle}>
+      <div className={boardClass} style={boardStyle} ref={setBoardEl}>
         <div className="cs-board__head">
           <div />
           {scheduleColumns.map((column) => {
@@ -3397,7 +3421,9 @@ function CalendarBoard({
                 return;
               }
               const target = event.target as HTMLElement;
-              if (target.closest(".cs-hatch") || target.closest(".cs-chip")) {
+              // Time-off blocks and chips open their own details. Plain hatching (lunch/turnover
+              // gaps) is just a hint: staff can still book through it with the usual override prompt.
+              if (target.closest('.cs-hatch[role="button"]') || target.closest(".cs-chip")) {
                 return;
               }
 
@@ -3468,9 +3494,9 @@ function CalendarBoard({
               <div
                 key={column.key}
                 className={colClass}
-                role={isInteractiveTrack && !fullyClosed ? "button" : undefined}
+                role={isInteractiveTrack ? "button" : undefined}
                 aria-label={trackLabel}
-                onClick={fullyClosed ? undefined : handleTrackClick}
+                onClick={handleTrackClick}
               >
                 {fullyClosed ? (
                   <div className="cs-col__notice cs-col__notice--vertical">

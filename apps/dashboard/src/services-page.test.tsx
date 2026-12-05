@@ -368,6 +368,102 @@ describe("ServicesPage", () => {
     expect(updateSpy.mock.calls[0][2]).toMatchObject({ featuredLabel: "most_popular" });
   });
 
+  it("renames a service by clicking its title, and the Service name field follows", async () => {
+    mockLoaders();
+    const updateSpy = vi.spyOn(platformApi, "updateService").mockResolvedValue({} as any);
+    render(<ServicesPage definition={definition} currentUser={ownerUser} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Brow Shape", description: "Click to rename" }));
+    const titleInput = screen.getByLabelText("Service name", { selector: "input.cs-svc-detail-head__name-input" });
+    fireEvent.change(titleInput, { target: { value: "Brow Sculpt" } });
+    fireEvent.keyDown(titleInput, { key: "Enter" });
+
+    expect(screen.getByRole("button", { name: "Brow Sculpt" })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Service name")).toHaveValue("Brow Sculpt");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy.mock.calls[0][2]).toMatchObject({ name: "Brow Sculpt" });
+  });
+
+  it("keeps the old name when the title is emptied or Escape is pressed", async () => {
+    mockLoaders();
+    render(<ServicesPage definition={definition} currentUser={ownerUser} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Brow Shape", description: "Click to rename" }));
+    let input = screen.getByLabelText("Service name", { selector: "input.cs-svc-detail-head__name-input" });
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByPlaceholderText("Service name")).toHaveValue("Brow Shape");
+
+    fireEvent.click(screen.getByRole("button", { name: "Brow Shape", description: "Click to rename" }));
+    input = screen.getByLabelText("Service name", { selector: "input.cs-svc-detail-head__name-input" });
+    fireEvent.change(input, { target: { value: "Something else" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByPlaceholderText("Service name")).toHaveValue("Brow Shape");
+  });
+
+  it("does not let people without services.manage rename from the title", async () => {
+    mockLoaders();
+    render(<ServicesPage definition={definition} currentUser={{ ...ownerUser, permissions: ownerUser.permissions.map((p) => ({ ...p, allowed: p.key === "services.view" })) }} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+    expect(screen.queryByRole("button", { name: "Brow Shape", description: "Click to rename" })).not.toBeInTheDocument();
+  });
+
+  it("adds a category from the service's category list and selects it", async () => {
+    mockLoaders();
+    const createSpy = vi
+      .spyOn(platformApi, "createServiceCategory")
+      .mockResolvedValue({ id: "cat-new", name: "Lamination" } as any);
+    vi.spyOn(platformApi, "listServiceCategories").mockResolvedValue({
+      categories: [...baseCategories, { id: "cat-new", tenantId: "tenant-1", name: "Lamination", sortOrder: 2, createdAt: "", updatedAt: "" }],
+    } as any);
+    const updateSpy = vi.spyOn(platformApi, "updateService").mockResolvedValue({} as any);
+    render(<ServicesPage definition={definition} currentUser={ownerUser} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+
+    const select = screen.getByRole("combobox", { name: /Category/ });
+    expect(within(select).getByRole("option", { name: "+ Add a category…" })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "__add_category__" } });
+
+    const input = screen.getByLabelText("New category name");
+    fireEvent.change(input, { target: { value: "  Lamination " } });
+    // Enter adds the category and does not save the whole service.
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledWith("brow-beauty-lab", { name: "Lamination" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /Category/ })).toHaveValue("cat-new"));
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows why a new category could not be added and keeps the form open", async () => {
+    mockLoaders();
+    vi.spyOn(platformApi, "createServiceCategory").mockRejectedValue(new Error("That category already exists."));
+    render(<ServicesPage definition={definition} currentUser={ownerUser} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+    fireEvent.change(screen.getByRole("combobox", { name: /Category/ }), { target: { value: "__add_category__" } });
+    fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "Brows" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("That category already exists.");
+    expect(screen.getByLabelText("New category name")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("combobox", { name: /Category/ })).toBeInTheDocument();
+  });
+
   it("saves, and clears, what a service costs to deliver", async () => {
     mockLoaders();
     const updateSpy = vi.spyOn(platformApi, "updateService").mockResolvedValue({} as any);
@@ -671,8 +767,72 @@ describe("ServicesPage", () => {
     await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
     fireEvent.click(screen.getByText("Brow Shape"));
 
-    expect(await screen.findByText("Required by Brows")).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: /Brow consent/ })).toBeDisabled();
+    expect(await screen.findByText("Category: Brows")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Brow consent/ })).toBeChecked();
+  });
+
+  it("lets one service opt out of a form required for all services, and back in", async () => {
+    const updateForm = vi.spyOn(platformApi, "updateForm").mockResolvedValue({} as any);
+    vi.spyOn(platformApi, "updateService").mockResolvedValue({} as any);
+    mockLoaders({
+      forms: [
+        { id: "f-all", name: "Health history", scope: "customer", isActive: true, appliesToAllServices: true, serviceIds: [], categoryIds: [], excludedServiceIds: ["svc-other"], customerPromptTiming: "pre_booking" },
+      ],
+    });
+    render(<ServicesPage definition={definition} currentUser={ownerUser} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+    const box = await screen.findByRole("checkbox", { name: /Health history/ });
+    expect(box).toBeChecked();
+    expect(box).toBeEnabled();
+
+    fireEvent.click(box);
+    expect(box).not.toBeChecked();
+    expect(screen.getByText("Not required for this service")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateForm).toHaveBeenCalledTimes(1));
+    expect(updateForm).toHaveBeenCalledWith("brow-beauty-lab", "f-all", { excludedServiceIds: ["svc-other", "svc-shape"] });
+  });
+
+  it("says where every required form on a service comes from", async () => {
+    mockLoaders({
+      services: baseServices.map((svc) => (svc.id === "svc-shape" ? { ...svc, formIds: ["f-svc"] } : svc)),
+      forms: [
+        { id: "f-all", name: "Health history", scope: "customer", isActive: true, appliesToAllServices: true, serviceIds: [], categoryIds: [], customerPromptTiming: "pre_booking" },
+        { id: "f-cat", name: "Brow consent", scope: "customer", isActive: true, appliesToAllServices: false, serviceIds: [], categoryIds: ["cat-brows"], customerPromptTiming: "pre_booking" },
+        { id: "f-svc", name: "Patch test", scope: "customer", isActive: true, appliesToAllServices: false, serviceIds: ["svc-shape"], categoryIds: [], customerPromptTiming: "pre_booking" },
+        { id: "f-none", name: "Unused waiver", scope: "customer", isActive: true, appliesToAllServices: false, serviceIds: [], categoryIds: [], customerPromptTiming: "pre_booking" },
+      ],
+    });
+    render(<ServicesPage definition={definition} currentUser={ownerUser} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+
+    const row = (name: RegExp) => screen.getByRole("checkbox", { name }).closest(".cs-svc-form-row") as HTMLElement;
+    expect(await screen.findByText("All services")).toBeInTheDocument();
+    expect(within(row(/Health history/)).getByText("All services")).toBeInTheDocument();
+    expect(within(row(/Health history/)).getByText("Change on the Forms page")).toBeInTheDocument();
+    expect(within(row(/Brow consent/)).getByText("Category: Brows")).toBeInTheDocument();
+    expect(within(row(/Patch test/)).getByText("This service")).toBeInTheDocument();
+    expect(within(row(/Unused waiver/)).getByText("Not required")).toBeInTheDocument();
+  });
+
+  it("opens the category that requires a form", async () => {
+    mockLoaders({
+      forms: [
+        { id: "f-cat", name: "Brow consent", scope: "customer", isActive: true, appliesToAllServices: false, serviceIds: [], categoryIds: ["cat-brows"], customerPromptTiming: "pre_booking" },
+      ],
+    });
+    render(<ServicesPage definition={definition} currentUser={ownerUser} />);
+
+    await waitFor(() => expect(screen.getByText("Brow Shape")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Brow Shape"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open category" }));
+
+    expect(await screen.findByRole("heading", { name: "Brows" })).toBeInTheDocument();
   });
 
   it("lets the category booking link be edited and saved", async () => {

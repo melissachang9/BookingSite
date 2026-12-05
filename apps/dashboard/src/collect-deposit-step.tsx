@@ -309,7 +309,7 @@ export function CollectDepositStep({
 
       {needsReference ? (
         <label className="cs-collect__field">
-          <span>Receipt or approval # (or card last 4)</span>
+          <span>Receipt or approval # (or card last 4) — required</span>
           <input
             className="cs-input"
             value={reference}
@@ -317,7 +317,12 @@ export function CollectDepositStep({
             placeholder="e.g. 004512"
             maxLength={128}
             disabled={busy}
+            aria-required="true"
+            aria-invalid={referenceMissing}
           />
+          {referenceMissing ? (
+            <small className="cs-collect__hint">Enter the number from the terminal receipt to enable “Record payment &amp; confirm”.</small>
+          ) : null}
         </label>
       ) : null}
 

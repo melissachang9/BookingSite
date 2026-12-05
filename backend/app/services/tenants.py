@@ -22,6 +22,7 @@ from app.db.models import (
     Resource,
     Service,
     ServiceCategory,
+    FormServiceExclusion,
     ServiceCategoryFormAttachment,
     ServiceFormAttachment,
     ServiceLocation,
@@ -2652,6 +2653,9 @@ async def delete_tenant_service(
     )
     await session.execute(
         delete(ServiceFormAttachment).where(ServiceFormAttachment.service_id == service.id)
+    )
+    await session.execute(
+        delete(FormServiceExclusion).where(FormServiceExclusion.service_id == service.id)
     )
     await session.delete(service)
     await session.commit()
