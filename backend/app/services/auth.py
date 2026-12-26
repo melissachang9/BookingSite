@@ -75,6 +75,11 @@ PERMISSION_CATALOG: list[PermissionDefinition] = [
     PermissionDefinition("photos.view", "Customers", "View client photos", "See before/after photos on a client's profile."),
     PermissionDefinition("photos.manage", "Customers", "Add and remove client photos", "Upload client photos, edit captions, and remove photos."),
 
+    # Packages and prepaid credits
+    PermissionDefinition("packages.view", "Packages", "View packages and client credits", "See the package catalog and the credits a client holds."),
+    PermissionDefinition("packages.manage", "Packages", "Build and edit packages", "Create packages and service groups, change prices and rules, stop selling."),
+    PermissionDefinition("packages.sell", "Packages", "Sell and void packages", "Sell a package to a client and void a test or mistaken sale."),
+
     # Catalog: services, providers, locations
     PermissionDefinition("services.view", "Services", "View services", "Browse the service catalog."),
     PermissionDefinition("services.manage", "Services", "Edit services", "Create or update services, prices, deposits, durations."),
@@ -131,6 +136,8 @@ ROLE_PERMISSION_ALLOWLIST: dict[str, set[str]] = {
         "forms.view_internal",
         "photos.view",
         "photos.manage",
+        "packages.view",
+        "packages.sell",
         "services.view",
         "providers.view",
         "locations.view",

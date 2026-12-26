@@ -206,6 +206,10 @@ class TenantSettingsResponse(CamelModel):
     wallet_enabled: bool = False
     wallet_expiration_months: int | None = None
     membership_enabled: bool = False
+    credit_no_show_handling: Literal["credit_used", "fee", "both"] = "credit_used"
+    membership_rollover_cycles: int = 0
+    membership_rollover_cap: int | None = None
+    credit_sharing: Literal["off", "named_people", "transfer"] = "off"
     custom_payment_methods: list["CustomPaymentMethodResponse"] = Field(default_factory=list)
 
 
@@ -268,6 +272,24 @@ class UpdateTenantWalletMembershipRequest(CamelModel):
     def _validate(self) -> "UpdateTenantWalletMembershipRequest":
         if self.wallet_expiration_months is not None and self.wallet_expiration_months <= 0:
             raise ValueError("walletExpirationMonths must be a positive integer.")
+        return self
+
+
+class UpdateTenantCreditSettingsRequest(CamelModel):
+    """Business-wide rules for prepaid credits. Omitted fields are left as they are."""
+
+    credit_no_show_handling: Literal["credit_used", "fee", "both"] | None = None
+    # 0 turns rollover off; otherwise unused membership credits carry for this many billing cycles.
+    membership_rollover_cycles: int | None = Field(default=None, ge=0, le=24)
+    # null = no cap on rolled-over credits.
+    membership_rollover_cap: int | None = Field(default=None, ge=1, le=1000)
+    credit_sharing: Literal["off", "named_people", "transfer"] | None = None
+
+    @model_validator(mode="after")
+    def _no_nulls_for_required_choices(self) -> "UpdateTenantCreditSettingsRequest":
+        for field in ("credit_no_show_handling", "membership_rollover_cycles", "credit_sharing"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be empty.")
         return self
 
 

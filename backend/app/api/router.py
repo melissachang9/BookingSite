@@ -7,6 +7,7 @@ from app.api.routes.client_photos import router as client_photos_router
 from app.api.routes.customers import router as customers_router
 from app.api.routes.forms import router as forms_router
 from app.api.routes.health import router as health_router
+from app.api.routes.packages import router as packages_router
 from app.api.routes.payment_processors import router as payment_processors_router
 from app.api.routes.payments import router as payments_router
 from app.api.routes.sales import router as sales_router
@@ -41,6 +42,7 @@ api_router.include_router(booking_drafts_router)
 api_router.include_router(customers_router)
 api_router.include_router(client_photos_router)
 api_router.include_router(forms_router)
+api_router.include_router(packages_router)
 api_router.include_router(payments_router)
 api_router.include_router(sales_router)
 api_router.include_router(payment_processors_router)

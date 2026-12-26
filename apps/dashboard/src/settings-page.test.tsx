@@ -82,6 +82,10 @@ const tenant: TenantSummary = {
     walletEnabled: false,
     walletExpirationMonths: null,
     membershipEnabled: false,
+    creditNoShowHandling: "credit_used",
+    membershipRolloverCycles: 0,
+    membershipRolloverCap: null,
+    creditSharing: "off",
     customPaymentMethods: [],
   },
 };

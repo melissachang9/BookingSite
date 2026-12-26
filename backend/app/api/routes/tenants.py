@@ -40,6 +40,7 @@ from app.schemas.catalog import (
     UpdateTenantCustomEmailRequest,
     UpdateTenantSettingsRequest,
     UpdateTenantUserRequest,
+    UpdateTenantCreditSettingsRequest,
     UpdateTenantWalletMembershipRequest,
 )
 from app.schemas.reporting import DashboardReportResponse
@@ -70,6 +71,7 @@ from app.services.tenants import (
     update_tenant_custom_email,
     update_tenant_provider,
     update_tenant_user,
+    update_tenant_credit_settings,
     update_tenant_wallet_membership,
     get_tenant_email_dns,
     update_tenant_location,
@@ -244,6 +246,20 @@ async def patch_tenant_wallet_membership(
     result = await update_tenant_wallet_membership(session, tenant_slug, payload)
     await record_audit(session, tenant_id=result.tenant_id, entity_type="tenant", entity_id=result.id, action="update_wallet_membership", actor=actor)
     return result
+
+
+@router.patch(
+    "/{tenant_slug}/credit-settings",
+    response_model=TenantSummaryResponse,
+    summary="Update the business rules for prepaid credits",
+)
+async def patch_tenant_credit_settings(
+    tenant_slug: str,
+    payload: UpdateTenantCreditSettingsRequest,
+    actor: User = Depends(require_tenant_permission("settings.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> TenantSummaryResponse:
+    return await update_tenant_credit_settings(session, tenant_slug, payload, actor)
 
 
 @router.get(

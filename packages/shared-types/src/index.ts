@@ -6,6 +6,7 @@ export * from "./client-photos";
 export * from "./forms";
 export * from "./health";
 export * from "./metrics";
+export * from "./packages";
 export * from "./payments";
 export * from "./permissions";
 export * from "./resources";

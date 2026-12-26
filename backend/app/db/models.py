@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, Time, UniqueConstraint, text
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, Time, UniqueConstraint, event, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, IdMixin, TimestampMixin
@@ -1139,3 +1139,149 @@ class ConversionEvent(Base, IdMixin, TimestampMixin):
     next_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Packages and prepaid credits
+# ---------------------------------------------------------------------------
+
+
+class ServiceGroup(Base, IdMixin, TimestampMixin):
+    """A stable name over one or more services. A credit points at a group, so renaming or replacing a service
+    never strands the credits people already bought."""
+
+    __tablename__ = "service_groups"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_by_user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+    members: Mapped[list["ServiceGroupMember"]] = relationship(back_populates="group", cascade="all, delete-orphan")
+
+
+class ServiceGroupMember(Base, IdMixin, TimestampMixin):
+    __tablename__ = "service_group_members"
+    __table_args__ = (UniqueConstraint("group_id", "service_id", name="uq_service_group_member"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    group_id: Mapped[str] = mapped_column(String(36), ForeignKey("service_groups.id"), index=True, nullable=False)
+    service_id: Mapped[str] = mapped_column(String(36), ForeignKey("services.id"), index=True, nullable=False)
+
+    group: Mapped[ServiceGroup] = relationship(back_populates="members")
+
+
+class Package(Base, IdMixin, TimestampMixin):
+    """Something the business sells that grants credits. The name and description are edited in place; price,
+    contents and rules live on versions so a sale never changes what an earlier buyer owns."""
+
+    __tablename__ = "packages"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # draft | selling | stopped
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", server_default="draft")
+    created_by_user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+    versions: Mapped[list["PackageVersion"]] = relationship(
+        back_populates="package", cascade="all, delete-orphan", order_by="PackageVersion.version_number"
+    )
+
+
+class PackageVersion(Base, IdMixin, TimestampMixin):
+    """Frozen the moment anyone buys it (`frozen_at`). A change to price, contents or rules after that creates the
+    next version instead."""
+
+    __tablename__ = "package_versions"
+    __table_args__ = (UniqueConstraint("package_id", "version_number", name="uq_package_version_number"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    package_id: Mapped[str] = mapped_column(String(36), ForeignKey("packages.id"), index=True, nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    compare_at_price_cents: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Months the credits last after purchase; null = never expire.
+    expiry_months: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    deposit_waived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    card_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    min_days_between: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    sell_from: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    sell_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    link_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    per_client_limit: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    frozen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+    package: Mapped[Package] = relationship(back_populates="versions")
+    items: Mapped[list["PackageVersionItem"]] = relationship(back_populates="version", cascade="all, delete-orphan")
+
+
+class PackageVersionItem(Base, IdMixin, TimestampMixin):
+    """One line of a package: `quantity` credits for any service in a group, with the add-ons the credit covers."""
+
+    __tablename__ = "package_version_items"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    version_id: Mapped[str] = mapped_column(String(36), ForeignKey("package_versions.id"), index=True, nullable=False)
+    service_group_id: Mapped[str] = mapped_column(String(36), ForeignKey("service_groups.id"), index=True, nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    included_add_on_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+
+    version: Mapped[PackageVersion] = relationship(back_populates="items")
+
+
+class CustomerPackage(Base, IdMixin, TimestampMixin):
+    """One purchase of a package version by a client."""
+
+    __tablename__ = "customer_packages"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    customer_id: Mapped[str] = mapped_column(String(36), ForeignKey("customers.id"), index=True, nullable=False)
+    package_id: Mapped[str] = mapped_column(String(36), ForeignKey("packages.id"), index=True, nullable=False)
+    version_id: Mapped[str] = mapped_column(String(36), ForeignKey("package_versions.id"), index=True, nullable=False)
+    payment_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("payments.id"), nullable=True)
+    # staff | storefront
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    sold_by_user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    purchased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Test purchases stay out of reports and can be voided in one step.
+    is_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+
+    package: Mapped[Package] = relationship()
+    version: Mapped[PackageVersion] = relationship()
+    events: Mapped[list["CreditEvent"]] = relationship(back_populates="customer_package")
+
+
+class CreditEvent(Base, IdMixin, TimestampMixin):
+    """Append-only credit ledger, built like WalletTransaction. Credits available on a line are the sum of
+    `quantity`: granted +n, reserved -1, released +1, redeemed 0 (the reservation turning into a used visit),
+    expired / refunded / voided -(what was left). Corrections are new events, never edits."""
+
+    __tablename__ = "credit_events"
+    __table_args__ = (Index("ix_credit_events_line", "customer_package_id", "version_item_id"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True, nullable=False)
+    customer_package_id: Mapped[str] = mapped_column(String(36), ForeignKey("customer_packages.id"), nullable=False)
+    version_item_id: Mapped[str] = mapped_column(String(36), ForeignKey("package_version_items.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    booking_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("bookings.id"), nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    actor_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    customer_package: Mapped[CustomerPackage] = relationship(back_populates="events")
+
+
+@event.listens_for(CreditEvent, "before_update")
+def _credit_events_are_append_only(*_: Any) -> None:
+    raise ValueError("Credit events are append-only. Record a compensating event instead.")
+
+
+@event.listens_for(CreditEvent, "before_delete")
+def _credit_events_cannot_be_deleted(*_: Any) -> None:
+    raise ValueError("Credit events are append-only. Record a compensating event instead.")

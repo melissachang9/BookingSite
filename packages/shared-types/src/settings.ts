@@ -117,6 +117,13 @@ export type TenantSettings = {
   walletEnabled: boolean;
   walletExpirationMonths: number | null;
   membershipEnabled: boolean;
+  /** What a no-show or late cancel does to a prepaid credit. The fee amount is `noShowFeeCents`. */
+  creditNoShowHandling: CreditNoShowHandling;
+  /** Billing cycles unused membership credits carry over; 0 = no rollover. */
+  membershipRolloverCycles: number;
+  /** Most credits that can roll over; null = no cap. */
+  membershipRolloverCap: number | null;
+  creditSharing: CreditSharing;
   customPaymentMethods: CustomPaymentMethod[];
   /** How long a held slot waits for a payment link to be paid (30–1440 min). */
   paymentLinkExpiryMinutes?: number;
@@ -231,6 +238,16 @@ export type EmailDnsResponse = {
   domain: string | null;
   records: EmailDnsRecord[];
   verified: boolean;
+};
+
+export type CreditNoShowHandling = "credit_used" | "fee" | "both";
+export type CreditSharing = "off" | "named_people" | "transfer";
+
+export type UpdateTenantCreditSettingsRequest = {
+  creditNoShowHandling?: CreditNoShowHandling;
+  membershipRolloverCycles?: number;
+  membershipRolloverCap?: number | null;
+  creditSharing?: CreditSharing;
 };
 
 export type UpdateTenantWalletMembershipRequest = {

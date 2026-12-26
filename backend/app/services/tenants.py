@@ -52,6 +52,7 @@ from app.schemas.catalog import (
     UpdateTenantClientOwnershipRequest,
     UpdateTenantCustomEmailRequest,
     UpdateTenantUserRequest,
+    UpdateTenantCreditSettingsRequest,
     UpdateTenantWalletMembershipRequest,
     UpdateTenantSettingsRequest,
     CreateProviderRequest,
@@ -110,6 +111,11 @@ DEFAULT_TENANT_SETTINGS = {
     "walletEnabled": False,
     "walletExpirationMonths": None,
     "membershipEnabled": False,
+    # Prepaid credits (packages and memberships). The no-show fee amount is the business's noShowFeeCents.
+    "creditNoShowHandling": "credit_used",
+    "membershipRolloverCycles": 0,
+    "membershipRolloverCap": None,
+    "creditSharing": "off",
 }
 
 
@@ -391,6 +397,45 @@ async def update_tenant_wallet_membership(
         current["membershipEnabled"] = bool(payload.membership_enabled)
 
     tenant.settings_json = current
+    await session.commit()
+    await session.refresh(tenant)
+    return tenant_to_summary(tenant)
+
+
+async def update_tenant_credit_settings(
+    session: AsyncSession, tenant_slug: str, payload: UpdateTenantCreditSettingsRequest, actor: User | None = None
+) -> TenantSummaryResponse:
+    """The three business-wide rules every package and membership reads: what a no-show does to a credit,
+    whether unused membership credits roll over, and whether credits can be shared."""
+    tenant = await get_tenant_by_slug(session, tenant_slug)
+    current = dict(tenant.settings_json or {})
+    fields_set = payload.model_fields_set
+    changes: dict[str, dict[str, object]] = {}
+
+    def apply(key: str, field: str, value: object) -> None:
+        if field not in fields_set:
+            return
+        old = current.get(key, DEFAULT_TENANT_SETTINGS[key])
+        if old != value:
+            changes[key] = {"from": old, "to": value}
+        current[key] = value
+
+    apply("creditNoShowHandling", "credit_no_show_handling", payload.credit_no_show_handling)
+    apply("membershipRolloverCycles", "membership_rollover_cycles", payload.membership_rollover_cycles)
+    apply("membershipRolloverCap", "membership_rollover_cap", payload.membership_rollover_cap)
+    apply("creditSharing", "credit_sharing", payload.credit_sharing)
+
+    tenant.settings_json = current
+    if changes:
+        await record_audit(
+            session,
+            tenant_id=tenant.id,
+            entity_type="tenant",
+            entity_id=tenant.id,
+            action="update_credit_settings",
+            actor=actor,
+            changes=changes,
+        )
     await session.commit()
     await session.refresh(tenant)
     return tenant_to_summary(tenant)
