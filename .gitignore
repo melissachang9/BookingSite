@@ -63,3 +63,7 @@ __pycache__/
 .pytest_cache/
 
 deploy/.env.production
+
+# Transfer bundles contain secrets
+booking-transfer*.tgz
+.env.bak.*
